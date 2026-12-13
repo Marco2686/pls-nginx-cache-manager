@@ -10,15 +10,6 @@ namespace PLS\NginxCacheManager;
  */
 final class AutoPurger
 {
-    public const string RETRY_HOOK = 'pls_ncm_retry';
-    public const string NIGHT_HOOK = 'pls_ncm_night';
-
-    /** Richiesta di un altro plugin o del tema, senza un motivo scritto. */
-    public const string REASON_REQUEST = 'request';
-
-    /** Eventi del cron, da togliere quando il plugin si spegne. */
-    public const array CRON_HOOKS = [self::RETRY_HOOK, self::NIGHT_HOOK];
-
     public const int MAX_ATTEMPTS = 5;
 
     /** Dopo tanto tempo si avvisa anche se i tentativi non sono finiti: il cron può essere fermo. */
@@ -29,8 +20,6 @@ final class AutoPurger
 
     /** La prima attesa può finire mentre un altro svuotamento è appena terminato. */
     private const int SHORT_WAITS = 2;
-
-    private const int RETRY_SECONDS = 60;
 
     /** Dopo un errore le altre richieste lasciano il lavoro al cron: non si accumulano processi PHP. */
     private const int PAUSE_SECONDS = 30;
@@ -44,34 +33,22 @@ final class AutoPurger
     public function __construct(
         private readonly Purger $purger,
         private readonly Store $store,
+        private readonly Schedule $schedule,
     ) {
     }
 
     /** Segna soltanto: cento modifiche nella stessa richiesta danno uno svuotamento. */
-    public function mark(Event $event, mixed $subject = null): void
+    public function mark(Event $event): void
     {
-        if ($this->reason !== null || !$this->store->isEnabled($event)) {
-            return;
-        }
-        /**
-         * Permette di non svuotare la cache per una modifica.
-         *
-         * @param bool   $purge   true: si svuota.
-         * @param string $event   Valore di Event, per esempio 'content_updated'.
-         * @param mixed  $subject Il contenuto (WP_Post) che cambia, se c'è.
-         */
-        if (apply_filters('pls_ncm_should_purge', true, $event->value, $subject)) {
+        if ($this->wants($event)) {
             $this->reason = $event->value;
         }
     }
 
-    /** Azione pls_ncm_request_purge: un altro plugin o il tema chiede di svuotare. */
-    public function request(mixed $reason = ''): void
+    /** Falso se l'evento è spento o se c'è già un motivo: chi ascolta si risparmia i controlli. */
+    public function wants(Event $event): bool
     {
-        if ($this->reason === null && $this->store->isAutomatic()) {
-            $reason       = is_string($reason) ? sanitize_text_field($reason) : '';
-            $this->reason = $reason === '' ? self::REASON_REQUEST : mb_substr($reason, 0, 100);
-        }
+        return $this->reason === null && $this->store->isEnabled($event);
     }
 
     /**
@@ -99,7 +76,7 @@ final class AutoPurger
         } else {
             // Qui chi salva aspetterebbe la risposta del servizio: ci pensa il cron.
             $this->keepPending($reason, microtime(true));
-            $this->scheduleRetry();
+            $this->schedule->planRetry();
         }
     }
 
@@ -110,7 +87,7 @@ final class AutoPurger
         if ($pending !== null && $pending->waitingUntil > $now) {
             // Un'altra richiesta sta per riprovare, o il servizio ha appena dato errore.
             $this->keepPending($reason, $now, waitingUntil: $pending->waitingUntil);
-            $this->scheduleRetry();
+            $this->schedule->planRetry();
 
             return;
         }
@@ -120,7 +97,7 @@ final class AutoPurger
         $result = $this->purger->purgeNow($reason);
         for ($i = 0; $i < self::SHORT_WAITS && self::isShortWait($result); $i++) {
             $this->keepPending($reason, $now, waitingUntil: microtime(true) + $result->retryAfter);
-            $this->scheduleRetry();
+            $this->schedule->planRetry();
             sleep($result->retryAfter);
             if ($this->store->pending() === null) {
                 return;
@@ -141,7 +118,7 @@ final class AutoPurger
             $failed ? microtime(true) + self::PAUSE_SECONDS : 0.0
         );
         if ($pending->attempts < self::MAX_ATTEMPTS) {
-            $this->scheduleRetry();
+            $this->schedule->planRetry();
         }
     }
 
@@ -171,23 +148,23 @@ final class AutoPurger
     public function syncSchedule(): void
     {
         if (!$this->store->isEnabled(Event::Nightly)) {
-            wp_clear_scheduled_hook(self::NIGHT_HOOK);
-        } elseif (wp_next_scheduled(self::NIGHT_HOOK) === false) {
-            wp_schedule_single_event(self::nextNight(), self::NIGHT_HOOK);
+            $this->schedule->cancel(Schedule::NIGHT_HOOK);
+        } else {
+            $this->schedule->planNight();
         }
 
         $pending = $this->store->pending();
         if ($pending === null) {
-            wp_clear_scheduled_hook(self::RETRY_HOOK);
+            $this->schedule->cancel(Schedule::RETRY_HOOK);
         } elseif (!$this->store->isAutomatic()) {
-            wp_clear_scheduled_hook(self::RETRY_HOOK);
+            $this->schedule->cancel(Schedule::RETRY_HOOK);
             $this->store->clearPending();
         } elseif (
             $pending->attempts < self::MAX_ATTEMPTS
             // Una richiesta appena segnata di solito si sta svuotando adesso.
-            && microtime(true) - $pending->requestedAt > self::RETRY_SECONDS
+            && microtime(true) - $pending->requestedAt > Schedule::RETRY_SECONDS
         ) {
-            $this->scheduleRetry();
+            $this->schedule->planRetry();
         }
     }
 
@@ -223,25 +200,6 @@ final class AutoPurger
     private static function isShortWait(Result $result): bool
     {
         return $result->status === Status::RetryLater && $result->retryAfter <= self::MAX_WAIT_SECONDS;
-    }
-
-    private function scheduleRetry(): void
-    {
-        // WordPress riscrive l'elenco del cron intero, dalla copia letta a inizio richiesta: dopo
-        // un'attesa cancellerebbe gli eventi aggiunti da altri, come un articolo programmato.
-        wp_cache_delete('alloptions', 'options');
-        wp_cache_delete('cron', 'options');
-        if (wp_next_scheduled(self::RETRY_HOOK) === false) {
-            wp_schedule_single_event(time() + self::RETRY_SECONDS, self::RETRY_HOOK);
-        }
-    }
-
-    /** Cinque minuti dopo la prossima mezzanotte del sito, anche quando cambia l'ora. */
-    private static function nextNight(): int
-    {
-        $today = new \DateTimeImmutable('today 00:05', wp_timezone());
-
-        return ($today->getTimestamp() > time() ? $today : $today->modify('+1 day'))->getTimestamp();
     }
 
     /** Manda la risposta al browser. Falso se questo PHP non sa farlo e chi salva aspetterebbe. */

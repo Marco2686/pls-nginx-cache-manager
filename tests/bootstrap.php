@@ -1,6 +1,7 @@
 <?php
 
-// WordPress finto quanto basta: opzioni in memoria, utente e permessi, risposte come eccezioni.
+// WordPress finto quanto basta: opzioni, utente e permessi, risposte come eccezioni. Come in quello
+// vero, opzioni e cron si leggono una volta e poi dalla copia in memoria, finché non si cancella.
 
 declare(strict_types=1);
 
@@ -27,40 +28,97 @@ final class FakeWp
     public static array $hooks = [];
     /** @var array<string, int> */
     public static array $cron = [];
-    public static bool $filter = true;
+    /** @var array<int, WP_Post> */
+    public static array $posts = [];
     public static ?Closure $onOption = null;
+    /** @var array<string, mixed> copie in memoria delle opzioni; null: cercata e non trovata */
+    public static array $seen = [];
+    /** @var array<string, int>|null copia in memoria del cron, dentro alloptions */
+    public static ?array $seenCron = null;
+
+    /** Una richiesta nuova non ha copie in memoria. */
+    public static function newRequest(): void
+    {
+        self::$seen = [];
+        self::$seenCron = null;
+    }
 
     public static function reset(): void
     {
+        self::newRequest();
         self::$options = [];
         self::$capabilities = [];
         self::$nonceValid = true;
         self::$hooks = [];
         self::$cron = [];
-        self::$filter = true;
+        self::$posts = [];
         self::$onOption = null;
         $_POST = $_GET = [];
         $_SERVER['REQUEST_METHOD'] = 'POST';
     }
 }
 
-function get_option(string $name, mixed $default = false): mixed { return FakeWp::$options[$name] ?? $default; }
-function update_option(string $name, mixed $value, ?bool $autoload = null): bool { FakeWp::$options[$name] = $value; (FakeWp::$onOption ?? static fn () => null)($name); return true; }
-function delete_option(string $name): bool { unset(FakeWp::$options[$name]); return true; }
+function get_option(string $name, mixed $default = false): mixed
+{
+    if (!array_key_exists($name, FakeWp::$seen)) {
+        FakeWp::$seen[$name] = FakeWp::$options[$name] ?? null;
+    }
+
+    return FakeWp::$seen[$name] ?? $default;
+}
+function update_option(string $name, mixed $value, ?bool $autoload = null): bool
+{
+    FakeWp::$options[$name] = FakeWp::$seen[$name] = $value;
+    (FakeWp::$onOption ?? static fn () => null)($name);
+
+    return true;
+}
+function delete_option(string $name): bool { unset(FakeWp::$options[$name]); FakeWp::$seen[$name] = null; return true; }
 function add_action(string $hook, callable $callback, int $priority = 10, int $args = 1): bool { FakeWp::$hooks[$hook][] = $callback; return true; }
 function do_action(string $hook, mixed ...$args): void { foreach (FakeWp::$hooks[$hook] ?? [] as $callback) { $callback(...$args); } }
-function apply_filters(string $hook, mixed $value, mixed ...$args): mixed { return FakeWp::$filter; }
-function wp_cache_delete(string $key, string $group = ''): bool { return true; }
-function wp_cache_get(string $key, string $group = ''): mixed { return false; }
-function wp_next_scheduled(string $hook): int|false { return FakeWp::$cron[$hook] ?? false; }
-function wp_schedule_single_event(int $time, string $hook): bool { FakeWp::$cron[$hook] = $time; return true; }
-function wp_clear_scheduled_hook(string $hook): int { unset(FakeWp::$cron[$hook]); return 0; }
+function wp_cache_delete(string $key, string $group = ''): bool
+{
+    if ($key === 'alloptions') {
+        FakeWp::$seenCron = null;
+    } elseif (isset(FakeWp::$seen[$key])) {
+        // Un'opzione cercata e non trovata resta in «notoptions».
+        unset(FakeWp::$seen[$key]);
+    }
+
+    return true;
+}
+function wp_cache_get(string $key, string $group = ''): mixed
+{
+    return $key === 'notoptions' ? array_fill_keys(array_keys(FakeWp::$seen, null, true), true) : false;
+}
+/** @param array<string, true> $value */
+function wp_cache_set(string $key, array $value, string $group = ''): bool
+{
+    FakeWp::$seen = array_filter(FakeWp::$seen, static fn (mixed $seen, string $name): bool => $seen !== null || isset($value[$name]), ARRAY_FILTER_USE_BOTH);
+
+    return true;
+}
+function wp_next_scheduled(string $hook): int|false { return (FakeWp::$seenCron ??= FakeWp::$cron)[$hook] ?? false; }
+function wp_schedule_single_event(int $time, string $hook): bool
+{
+    FakeWp::$cron = FakeWp::$seenCron = [...(FakeWp::$seenCron ?? FakeWp::$cron), $hook => $time];
+
+    return true;
+}
+function wp_clear_scheduled_hook(string $hook): int
+{
+    FakeWp::$cron = FakeWp::$seenCron = array_diff_key(FakeWp::$seenCron ?? FakeWp::$cron, [$hook => 0]);
+
+    return 0;
+}
 function wp_timezone(): DateTimeZone { return new DateTimeZone('Europe/Rome'); }
 function wp_doing_ajax(): bool { return false; }
 function wp_doing_cron(): bool { return false; }
-final class WP_Post { public function __construct(public string $post_type = 'post', public string $post_status = 'publish') {} }
+final class WP_Post { public function __construct(public string $post_type = 'post', public string $post_status = 'publish', public int $ID = 1) {} }
+function get_post(int $id): ?WP_Post { return $id === 0 ? new WP_Post() : FakeWp::$posts[$id] ?? null; }
+function plugin_basename(string $file): string { return basename(dirname($file)) . '/' . basename($file); }
 function is_post_status_viewable(mixed $status): bool { return $status === 'publish'; }
-function is_post_type_viewable(string $type): bool { return in_array($type, ['post', 'page'], true); }
+function is_post_type_viewable(string $type): bool { return in_array($type, ['post', 'page', 'attachment'], true); }
 function get_taxonomy(string $name): object|false
 {
     return match ($name) {
@@ -70,7 +128,7 @@ function get_taxonomy(string $name): object|false
         default => false,
     };
 }
-function current_user_can(string $capability): bool { return in_array($capability, FakeWp::$capabilities, true); }
+function current_user_can(string $capability, int ...$args): bool { return in_array($capability, FakeWp::$capabilities, true); }
 function check_ajax_referer(string $action, string $key, bool $stop): int|false { return FakeWp::$nonceValid ? 1 : false; }
 function check_admin_referer(string $action): int { return FakeWp::$nonceValid ? 1 : throw new Stopped('nonce', code: 403); }
 function wp_send_json_success(mixed $data): never { throw new Stopped('success', $data); }

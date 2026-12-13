@@ -43,10 +43,9 @@ final class Messages
         $event = Event::tryFrom($reason);
 
         return match (true) {
-            $event !== null                        => self::event($event),
-            $reason === Purger::REASON_MANUAL      => __('A mano', 'pls-nginx-cache-manager'),
-            $reason === AutoPurger::REASON_REQUEST => __('Richiesta di un altro plugin', 'pls-nginx-cache-manager'),
-            default                                => $reason,
+            $event !== null                   => self::event($event),
+            $reason === Purger::REASON_MANUAL => __('A mano', 'pls-nginx-cache-manager'),
+            default                           => $reason,
         };
     }
 
@@ -57,6 +56,9 @@ final class Messages
             Event::ContentUpdated    => __('Contenuto pubblicato che viene modificato', 'pls-nginx-cache-manager'),
             Event::ContentRemoved    => __('Contenuto tolto dal sito', 'pls-nginx-cache-manager'),
             Event::TermsChanged      => __('Categorie, tag e altre tassonomie', 'pls-nginx-cache-manager'),
+            Event::MediaChanged      => __('File della libreria media modificato o eliminato', 'pls-nginx-cache-manager'),
+            Event::StringsTranslated => __('Traduzioni delle stringhe di Polylang', 'pls-nginx-cache-manager'),
+            Event::CustomFields      => __('Campi personalizzati di un contenuto pubblicato', 'pls-nginx-cache-manager'),
             Event::MenuChanged       => __('Menu', 'pls-nginx-cache-manager'),
             Event::WidgetsChanged    => __('Widget', 'pls-nginx-cache-manager'),
             Event::ThemeSettings     => __('Impostazioni del tema e personalizzazione', 'pls-nginx-cache-manager'),
@@ -64,6 +66,7 @@ final class Messages
             Event::ThemeSwitched     => __('Cambio di tema', 'pls-nginx-cache-manager'),
             Event::CoreUpdated       => __('Aggiornamento di WordPress e traduzioni', 'pls-nginx-cache-manager'),
             Event::PluginsUpdated    => __('Aggiornamento o installazione di plugin', 'pls-nginx-cache-manager'),
+            Event::PluginToggled     => __('Plugin attivato o disattivato', 'pls-nginx-cache-manager'),
             Event::ThemesUpdated     => __('Aggiornamento o installazione di temi', 'pls-nginx-cache-manager'),
             Event::Nightly           => __('Ogni notte, poco dopo mezzanotte', 'pls-nginx-cache-manager'),
         };

@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       PLS Nginx Cache Manager
  * Description:       Svuota la cache nginx di Plesk da WordPress. Serve il servizio pls-nginx-cache-manager-server installato sullo stesso server.
- * Version:           0.2.0
+ * Version:           0.3.0
  * Requires at least: 7.2
  * Requires PHP:      8.4
  * Author:            Marco Presti
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const VERSION     = '0.2.0';
+const VERSION     = '0.3.0';
 const PLUGIN_FILE = __FILE__;
 
 // Autoload PSR-4 di src/ (niente Composer nello zip).
@@ -34,7 +34,7 @@ spl_autoload_register(static function (string $class): void {
 });
 
 register_deactivation_hook(__FILE__, static function (): void {
-    array_map(wp_clear_scheduled_hook(...), AutoPurger::CRON_HOOKS);
+    array_map(wp_clear_scheduled_hook(...), Schedule::HOOKS);
 });
 
 add_action('plugins_loaded', static function (): void {

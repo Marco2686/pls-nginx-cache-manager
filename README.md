@@ -25,46 +25,56 @@ define('PLS_NCM_SOCKET', '/percorso/del/socket.sock');
 
 ## Svuotamento automatico
 
-Acceso in partenza, con tutti gli eventi tranne la notte. Ogni casella si accende e si spegne da sola:
+Acceso in partenza, con tutti gli eventi tranne la notte e i campi personalizzati. Ogni casella si accende e si spegne da sola:
 
 | Evento | Segnale di WordPress |
 |---|---|
 | Contenuto pubblicato, modificato, tolto dal sito | `transition_post_status`, `before_delete_post` |
 | Categorie, tag e altre tassonomie visibili | `created_term`, `edited_term`, `delete_term` |
-| Menu | `wp_update_nav_menu`, `wp_delete_nav_menu` |
-| Widget | opzioni `widget_*` e `sidebars_widgets` |
+| File della libreria media modificato o eliminato | `attachment_updated`, `delete_attachment` |
+| Traduzioni delle stringhe di Polylang | `added_term_meta`, `updated_term_meta` sul campo `_pll_strings_translations` |
+| Campi personalizzati di un contenuto pubblicato | `added_post_meta`, `updated_post_meta`, `deleted_post_meta` |
+| Menu | `wp_update_nav_menu`, `wp_update_nav_menu_item`, `wp_delete_nav_menu` |
+| Widget | `added_option`, `updated_option` su `widget_*` e `sidebars_widgets` |
 | Impostazioni del tema | `customize_save_after`, opzioni `theme_mods_*` |
 | Modelli di YOOtheme | opzione `yootheme` |
 | Cambio di tema | `switch_theme` |
 | Aggiornamenti di WordPress, plugin, temi | `upgrader_process_complete` |
+| Plugin attivato o disattivato | `activated_plugin`, `deactivated_plugin` |
 | Ogni notte alle 00:05 | cron: serve ai contenuti che cambiano con la data |
 
 - Bozze, revisioni e contenuti interni non contano.
 - Cento modifiche nella stessa richiesta danno uno svuotamento solo, dopo aver risposto a chi salva.
 - Se è troppo presto si aspetta in sottofondo e si riprova; se il servizio non risponde ci pensa il cron, fino a 5 volte.
-  Poi,
-  o dopo 30 minuti, amministratori ed editor vedono un avviso finché uno svuotamento riesce.
+  Poi, o dopo 30 minuti, amministratori ed editor vedono un avviso finché uno svuotamento riesce.
 
-Da un altro plugin o dal tema:
+Il tema e gli altri plugin non devono sapere che questo plugin esiste: è lui che ascolta WordPress.
 
-```php
-do_action('pls_ncm_request_purge', 'listino aggiornato');
+### Campi personalizzati
 
-// Non svuotare per un tipo di contenuto.
-add_filter('pls_ncm_should_purge', static fn (bool $purge, string $event, mixed $subject): bool =>
-    $purge && !($subject instanceof WP_Post && $subject->post_type === 'bozzetto'), 10, 3);
-```
+Serve quando qualcosa cambia una pagina pubblicata scrivendo solo un campo, senza salvare il contenuto: per esempio un PDF
+convertito in sottofondo. È spento in partenza perché altri plugin scrivono campi di continuo. Conta solo se a scrivere è chi
+può modificare quel contenuto, mai aprendo una pagina. Non conta da WP-CLI o dal cron. Se dopo averlo acceso l'elenco
+degli ultimi svuotamenti si riempie di «Campi personalizzati», è meglio spegnerlo.
+
+### Limiti
+
+- Una pagina chiesta mentre si salva può tornare in cache con il contenuto di prima, per la durata della cache.
+- Se PHP viene fermato a metà di un salvataggio, quella modifica può non svuotare la cache.
+- I file modificati senza passare da WordPress, via FTP o con un rilascio, non si vedono: serve il pulsante.
+- Non è pensato per le reti di siti (multisito).
 
 ## Com'è fatto
 
 | File | Cosa fa |
 |---|---|
-| `src/Plugin.php` | Compone le classi e registra tutti gli hook |
+| `src/Plugin.php` | Compone le classi e registra gli hook, tranne quelli delle modifiche del sito |
 | `src/SocketClient.php` | Una riga di richiesta, una di risposta, sempre entro un tempo massimo |
 | `src/Purger.php` | Sceglie il dominio, chiede lo svuotamento, registra l'esito |
 | `src/Event.php` | Gli eventi fra cui scegliere, con i loro hook |
-| `src/ChangeWatcher.php` | Traduce gli hook di WordPress in eventi |
+| `src/ChangeWatcher.php` | Ascolta gli hook di WordPress e li traduce in eventi |
 | `src/AutoPurger.php` | Un segno durante la richiesta, uno svuotamento alla fine, nuovi tentativi con il cron |
+| `src/Schedule.php` | Gli eventi del plugin nel cron di WordPress |
 | `src/Store.php`, `src/Pending.php` | Le opzioni nel database: `pls_ncm_settings`, `pls_ncm_log`, `pls_ncm_pending`, `pls_ncm_purged_at` |
 | `src/Status.php`, `src/Result.php`, `src/Messages.php` | Esiti e testi |
 | `src/Admin/` | Pulsante con la sua azione AJAX, pagina delle impostazioni, avviso |

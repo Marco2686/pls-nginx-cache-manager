@@ -7,8 +7,10 @@ use PLS\NginxCacheManager\Admin\PurgeButton;
 use PLS\NginxCacheManager\Admin\SettingsPage;
 use PLS\NginxCacheManager\AutoPurger;
 use PLS\NginxCacheManager\Event;
+use PLS\NginxCacheManager\Pending;
 use PLS\NginxCacheManager\Plugin;
 use PLS\NginxCacheManager\Purger;
+use PLS\NginxCacheManager\Schedule;
 use PLS\NginxCacheManager\SocketClient;
 use PLS\NginxCacheManager\Status;
 use PLS\NginxCacheManager\Store;
@@ -126,13 +128,13 @@ final class PluginTest extends TestCase
         self::assertSame(true, $store->isEnabled(Event::ContentUpdated));
         self::assertSame(false, $store->isEnabled(Event::MenuChanged));
         self::assertSame('example.com', $store->domain());
-        self::assertArrayHasKey(AutoPurger::NIGHT_HOOK, FakeWp::$cron);
+        self::assertArrayHasKey(Schedule::NIGHT_HOOK, FakeWp::$cron);
 
         $_POST = ['events' => ['content_updated', 'nightly']];
         $this->stopped($page->save(...));
         self::assertSame(false, $store->isEnabled(Event::ContentUpdated), 'interruttore generale');
         self::assertSame(true, $store->isSelected(Event::ContentUpdated), 'la scelta resta');
-        self::assertArrayNotHasKey(AutoPurger::NIGHT_HOOK, FakeWp::$cron);
+        self::assertArrayNotHasKey(Schedule::NIGHT_HOOK, FakeWp::$cron);
     }
 
     public function testEveryEventIsInThePage(): void
@@ -172,7 +174,7 @@ final class PluginTest extends TestCase
     {
         $store = new Store();
 
-        return new SettingsPage($client, $store, new AutoPurger(new Purger($client, $store), $store));
+        return new SettingsPage($client, $store, new AutoPurger(new Purger($client, $store), $store, new Schedule()));
     }
 
     private function render(SettingsPage $page): string
@@ -205,8 +207,12 @@ final class PluginTest extends TestCase
         $store = new Store();
         $store->saveDomain('example.com');
         $store->addToLog('manual', Status::Purged);
+        $store->savePending(new Pending('x', 1.0, 1.0));
+        $store->savePurgedAt(1.0);
+        FakeWp::$options['di_un_altro'] = 1;
+        self::assertCount(5, FakeWp::$options);
         define('WP_UNINSTALL_PLUGIN', 'x');
         require dirname(__DIR__) . '/uninstall.php';
-        self::assertSame([], FakeWp::$options);
+        self::assertSame(['di_un_altro' => 1], FakeWp::$options);
     }
 }

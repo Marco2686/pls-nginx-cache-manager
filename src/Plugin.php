@@ -8,7 +8,7 @@ use PLS\NginxCacheManager\Admin\FailureNotice;
 use PLS\NginxCacheManager\Admin\PurgeButton;
 use PLS\NginxCacheManager\Admin\SettingsPage;
 
-/** Compone le parti del plugin e registra TUTTI gli hook (qui e solo qui). */
+/** Compone le parti del plugin e registra gli hook; quelli delle modifiche del sito li registra ChangeWatcher. */
 final class Plugin
 {
     private readonly PurgeButton $button;
@@ -24,7 +24,7 @@ final class Plugin
 
         $purger = new Purger($client, $store);
 
-        $this->autoPurger   = new AutoPurger($purger, $store);
+        $this->autoPurger   = new AutoPurger($purger, $store, new Schedule());
         $this->watcher      = new ChangeWatcher($this->autoPurger);
         $this->button       = new PurgeButton($purger);
         $this->settingsPage = new SettingsPage($client, $store, $this->autoPurger);
@@ -49,10 +49,9 @@ final class Plugin
         add_action('admin_notices', [$this->notice, 'render']);
 
         $this->watcher->register();
-        add_action('pls_ncm_request_purge', [$this->autoPurger, 'request']);
         add_action('shutdown', [$this->autoPurger, 'onShutdown'], PHP_INT_MAX);
-        add_action(AutoPurger::RETRY_HOOK, [$this->autoPurger, 'retry']);
-        add_action(AutoPurger::NIGHT_HOOK, [$this->autoPurger, 'night']);
+        add_action(Schedule::RETRY_HOOK, [$this->autoPurger, 'retry']);
+        add_action(Schedule::NIGHT_HOOK, [$this->autoPurger, 'night']);
         add_action('admin_init', function (): void {
             if (!wp_doing_ajax()) {
                 $this->autoPurger->syncSchedule();

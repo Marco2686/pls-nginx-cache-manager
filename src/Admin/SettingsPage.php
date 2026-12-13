@@ -6,6 +6,7 @@ namespace PLS\NginxCacheManager\Admin;
 
 use PLS\NginxCacheManager\AutoPurger;
 use PLS\NginxCacheManager\Event;
+use PLS\NginxCacheManager\Schedule;
 use PLS\NginxCacheManager\SocketClient;
 use PLS\NginxCacheManager\Status;
 use PLS\NginxCacheManager\Store;
@@ -28,9 +29,9 @@ final class SettingsPage
     private static function groups(): array
     {
         return [
-            __('Contenuti', 'pls-nginx-cache-manager')     => [Event::ContentPublished, Event::ContentUpdated, Event::ContentRemoved, Event::TermsChanged],
+            __('Contenuti', 'pls-nginx-cache-manager')     => [Event::ContentPublished, Event::ContentUpdated, Event::ContentRemoved, Event::TermsChanged, Event::MediaChanged, Event::StringsTranslated, Event::CustomFields],
             __('Aspetto', 'pls-nginx-cache-manager')       => [Event::MenuChanged, Event::WidgetsChanged, Event::ThemeSettings, Event::YoothemeTemplates, Event::ThemeSwitched],
-            __('Aggiornamenti', 'pls-nginx-cache-manager') => [Event::CoreUpdated, Event::PluginsUpdated, Event::ThemesUpdated],
+            __('Aggiornamenti', 'pls-nginx-cache-manager') => [Event::CoreUpdated, Event::PluginsUpdated, Event::PluginToggled, Event::ThemesUpdated],
             __('Orario', 'pls-nginx-cache-manager')        => [Event::Nightly],
         ];
     }
@@ -64,7 +65,7 @@ final class SettingsPage
             'groups'      => self::groups(),
             'selected'    => array_filter(Event::cases(), $this->store->isSelected(...)),
             'pending'     => $this->store->pending(),
-            'next_retry'  => wp_next_scheduled(AutoPurger::RETRY_HOOK),
+            'next_retry'  => wp_next_scheduled(Schedule::RETRY_HOOK),
             'log'         => $this->store->log(),
             'saved'       => isset($_GET['saved']) ? $_GET['saved'] === '1' : null,
         ];

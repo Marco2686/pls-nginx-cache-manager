@@ -9,6 +9,7 @@ use PLS\NginxCacheManager\ChangeWatcher;
 use PLS\NginxCacheManager\Event;
 use PLS\NginxCacheManager\Pending;
 use PLS\NginxCacheManager\Purger;
+use PLS\NginxCacheManager\Schedule;
 use PLS\NginxCacheManager\SocketClient;
 use PLS\NginxCacheManager\Store;
 
@@ -39,7 +40,8 @@ final class AutoPurgeTest extends TestCase
         $this->service = new FakeService(array_values($replies));
         $auto = new AutoPurger(
             new Purger(new SocketClient($this->service->path, 1.0, 1.0, 1.0), $this->store),
-            $this->store
+            $this->store,
+            new Schedule()
         );
         (new ChangeWatcher($auto))->register();
 
@@ -52,7 +54,7 @@ final class AutoPurgeTest extends TestCase
         FakeWp::$hooks = [];
         FakeWp::$options['pls_ncm_log'] = [];
         $this->store->clearPending();
-        $auto = new AutoPurger(new Purger(new SocketClient('/nonexistent'), $this->store), $this->store);
+        $auto = new AutoPurger(new Purger(new SocketClient('/nonexistent'), $this->store), $this->store, new Schedule());
         (new ChangeWatcher($auto))->register();
         do_action($hook, ...$args);
         $auto->runAtEnd();
@@ -90,6 +92,16 @@ final class AutoPurgeTest extends TestCase
             [Event::PluginsUpdated, 'upgrader_process_complete', null, ['type' => 'plugin']],
             [Event::ThemesUpdated, 'upgrader_process_complete', null, ['type' => 'theme']],
             [null, 'upgrader_process_complete', null, null],
+            [Event::MediaChanged, 'attachment_updated', 1, null, null],
+            [Event::MediaChanged, 'delete_attachment', 1, null],
+            [Event::StringsTranslated, 'updated_term_meta', 1, 2, '_pll_strings_translations', []],
+            [Event::StringsTranslated, 'added_term_meta', 1, 2, '_pll_strings_translations', []],
+            [null, 'updated_term_meta', 1, 2, 'altro', []],
+            [Event::MenuChanged, 'wp_update_nav_menu_item', 3, 4, []],
+            [null, 'wp_update_nav_menu_item', 0, 4, []],
+            [Event::PluginToggled, 'activated_plugin', 'altro/altro.php', false],
+            [Event::PluginToggled, 'deactivated_plugin', 'altro/altro.php', false],
+            [null, 'deactivated_plugin', 'pls-nginx-cache-manager/pls-nginx-cache-manager.php', false],
         ];
         foreach ($cases as $case) {
             $event = array_shift($case);
@@ -105,10 +117,6 @@ final class AutoPurgeTest extends TestCase
 
         $this->store->saveAutomatic(false, ['menu_changed']);
         self::assertSame(null, $this->reasonAfter('wp_update_nav_menu', 1));
-
-        $this->store->saveAutomatic(true, ['menu_changed']);
-        FakeWp::$filter = false;
-        self::assertSame(null, $this->reasonAfter('wp_update_nav_menu', 1), 'filtro');
     }
 
     public function testManyChangesGiveOnePurge(): void
@@ -137,7 +145,7 @@ final class AutoPurgeTest extends TestCase
         $this->auto(self::LONG)->purgeForChange('x');
         self::assertLessThan(1.0, microtime(true) - $start);
         self::assertSame(0, $this->store->pending()?->attempts);
-        self::assertArrayHasKey(AutoPurger::RETRY_HOOK, FakeWp::$cron);
+        self::assertArrayHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
     }
 
     public function testOnlyOneRequestWaits(): void
@@ -167,13 +175,14 @@ final class AutoPurgeTest extends TestCase
         $auto->purgeForChange('menu_changed');
         for ($i = 1; $i <= 5; $i++) {
             self::assertSame('', $this->output($notice->render(...)));
-            self::assertArrayHasKey(AutoPurger::RETRY_HOOK, FakeWp::$cron);
+            self::assertArrayHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
             FakeWp::$cron = [];
+            FakeWp::newRequest();
             $this->endPause();
             $auto->retry();
             $auto->runAtEnd();
         }
-        self::assertArrayNotHasKey(AutoPurger::RETRY_HOOK, FakeWp::$cron);
+        self::assertArrayNotHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
         self::assertStringContainsString('notice-error', $this->output($notice->render(...)));
         self::assertSame('menu_changed', $this->store->log()[0]['reason']);
 
@@ -192,7 +201,7 @@ final class AutoPurgeTest extends TestCase
         $this->endPause();
         $auto->purgeForChange('x');
         self::assertSame(0, $this->store->pending()?->attempts);
-        self::assertArrayHasKey(AutoPurger::RETRY_HOOK, FakeWp::$cron);
+        self::assertArrayHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
     }
 
     public function testTheChangeIsWrittenBeforeAsking(): void
@@ -236,7 +245,7 @@ final class AutoPurgeTest extends TestCase
     {
         $now = microtime(true);
         $this->store->savePending(new Pending('x', $now, $now));
-        FakeWp::$cron[AutoPurger::RETRY_HOOK] = 1;
+        FakeWp::$cron[Schedule::RETRY_HOOK] = 1;
         $this->store->saveAutomatic(false, []);
         $this->auto()->syncSchedule();
         self::assertSame(null, $this->store->pending());
@@ -248,23 +257,161 @@ final class AutoPurgeTest extends TestCase
         $this->store->saveAutomatic(true, ['nightly']);
         $auto = $this->auto(self::PURGED);
         $auto->syncSchedule();
-        $at = (new DateTimeImmutable('@' . FakeWp::$cron[AutoPurger::NIGHT_HOOK]))->setTimezone(wp_timezone());
+        $at = (new DateTimeImmutable('@' . FakeWp::$cron[Schedule::NIGHT_HOOK]))->setTimezone(wp_timezone());
         self::assertSame('00:05', $at->format('H:i'));
         self::assertSame(true, $at->getTimestamp() > time() && $at->getTimestamp() <= time() + 90000);
 
         FakeWp::$cron = [];
+        FakeWp::newRequest();
         $auto->night();
         $auto->runAtEnd();
         self::assertSame('nightly', $this->store->log()[0]['reason']);
-        self::assertArrayHasKey(AutoPurger::NIGHT_HOOK, FakeWp::$cron);
+        self::assertArrayHasKey(Schedule::NIGHT_HOOK, FakeWp::$cron);
     }
 
-    public function testOtherPluginsCanAsk(): void
+    public function testCustomFieldsAreOffUntilChosen(): void
+    {
+        FakeWp::$posts[1] = new WP_Post();
+        FakeWp::$capabilities = ['edit_post'];
+        self::assertSame(null, $this->reasonAfter('updated_post_meta', 1, 1, '_sm_pdf_docs', []));
+        // Anche su un sito che ha già salvato le scelte con la versione di prima.
+        FakeWp::$options[Store::SETTINGS] = ['automatic' => true, 'events' => ['menu_changed' => true]];
+        FakeWp::newRequest();
+        self::assertSame(false, $this->store->isSelected(Event::CustomFields));
+        self::assertSame(true, $this->store->isSelected(Event::MediaChanged));
+    }
+
+    public function testCustomFieldsCountOnlyWhenTheSiteChanges(): void
+    {
+        $this->store->saveAutomatic(true, ['custom_fields']);
+        FakeWp::$capabilities = ['edit_post'];
+        FakeWp::$posts = [
+            1 => new WP_Post(),
+            2 => new WP_Post('post', 'draft', 2),
+            3 => new WP_Post('attachment', 'inherit', 3),
+            4 => new WP_Post('acf-field', 'publish', 4),
+        ];
+        foreach (['added_post_meta', 'updated_post_meta', 'deleted_post_meta'] as $hook) {
+            self::assertSame('custom_fields', $this->reasonAfter($hook, [1], 1, '_sm_pdf_docs', []), $hook);
+        }
+        foreach ([2 => 'bozza', 3 => 'file appena caricato', 4 => 'contenuto interno', 0 => 'tutti', 9 => 'inesistente'] as $id => $what) {
+            self::assertSame(null, $this->reasonAfter('updated_post_meta', 1, $id, 'campo', []), $what);
+        }
+        foreach (['_edit_lock', '_edit_last', '_oembed_abc', '_oembed_time_abc'] as $field) {
+            self::assertSame(null, $this->reasonAfter('updated_post_meta', 1, 1, $field, []), $field);
+        }
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        self::assertSame(null, $this->reasonAfter('updated_post_meta', 1, 1, 'visite', []), 'pagina aperta');
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        FakeWp::$capabilities = [];
+        self::assertSame(null, $this->reasonAfter('updated_post_meta', 1, 1, 'visite', []), 'visitatore');
+    }
+
+    /** Gli hook stanno in Event (la pagina), in ChangeWatcher e nel README: devono dire lo stesso. */
+    public function testDeclaredHooksAreTheOnesListened(): void
+    {
+        $this->auto();
+        $declared = [];
+        foreach (Event::cases() as $event) {
+            foreach ($event === Event::Nightly ? [] : $event->hooks() as $line) {
+                array_push($declared, ...explode(', ', explode(':', $line)[0]));
+            }
+        }
+        $declared = array_values(array_unique($declared));
+        $listened = array_keys(FakeWp::$hooks);
+        sort($declared);
+        sort($listened);
+        self::assertSame($listened, $declared);
+        $readme = (string) file_get_contents(dirname(__DIR__) . '/README.md');
+        foreach ($declared as $hook) {
+            self::assertStringContainsString('`' . $hook . '`', $readme);
+        }
+    }
+
+    public function testTheCronOfOthersSurvivesAWait(): void
+    {
+        $auto = $this->auto(self::RETRY, self::FAILED);
+        wp_next_scheduled('x');
+        // Mentre questa richiesta aspetta, un'altra programma un articolo.
+        FakeWp::$cron['publish_future_post'] = 99;
+        $auto->purgeForChange('x');
+        self::assertSame(99, FakeWp::$cron['publish_future_post'] ?? null);
+        self::assertArrayHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
+
+        // Lo stesso quando si accende e si spegne la notte.
+        $this->store->clearPending();
+        foreach ([['nightly'], []] as $i => $events) {
+            FakeWp::newRequest();
+            wp_next_scheduled('x');
+            FakeWp::$cron["altro_$i"] = 99;
+            $this->store->saveAutomatic(true, $events);
+            $auto->syncSchedule();
+            self::assertSame(99, FakeWp::$cron["altro_$i"] ?? null);
+            self::assertSame($events !== [], isset(FakeWp::$cron[Schedule::NIGHT_HOOK]));
+        }
+    }
+
+    public function testStopsWhenAnotherRequestPurgesMeanwhile(): void
+    {
+        $auto = $this->auto(self::RETRY, self::PURGED);
+        FakeWp::$onOption = static function (string $name): void {
+            // Un altro processo scrive nel database: qui resta la copia letta prima.
+            if ($name === Store::PENDING && FakeWp::$options[$name]['waiting_until'] > 0) {
+                FakeWp::$options[Store::PURGED_AT] = microtime(true) + 1;
+            }
+        };
+        $auto->purgeForChange('x');
+        self::assertCount(1, $this->service?->requests() ?? []);
+    }
+
+    public function testAForgottenRequestGoesBackToTheCron(): void
+    {
+        $auto = $this->auto();
+        $old  = microtime(true) - 120;
+        $this->store->savePending(new Pending('x', $old, $old));
+        $auto->syncSchedule();
+        self::assertArrayHasKey(Schedule::RETRY_HOOK, FakeWp::$cron);
+
+        FakeWp::$cron = [];
+        FakeWp::newRequest();
+        $this->store->savePending(new Pending('x', microtime(true), $old));
+        $auto->syncSchedule();
+        self::assertSame([], FakeWp::$cron, 'appena segnata: si sta già svuotando');
+    }
+
+    public function testRetryDoesNothingWhenSwitchedOff(): void
     {
         $auto = $this->auto(self::PURGED);
-        $auto->request('listino <b>nuovo</b>');
+        $this->store->savePending(new Pending('x', microtime(true), microtime(true)));
+        $this->store->saveAutomatic(false, []);
+        $auto->retry();
         $auto->runAtEnd();
-        self::assertSame('listino nuovo', $this->store->log()[0]['reason']);
+        self::assertSame([], $this->service?->requests());
+        self::assertSame(null, $this->store->pending());
+    }
+
+    /** Il server di prova di PHP non sa staccarsi dal browser: chi salva non deve aspettare. */
+    public function testWithoutDetachingTheCronDoesIt(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'pls');
+        file_put_contents($file, '<?php require ' . var_export(__DIR__ . '/bootstrap.php', true) . ';'
+            . 'FakeWp::reset(); $s = new PLS\NginxCacheManager\Store();'
+            . '$a = new PLS\NginxCacheManager\AutoPurger(new PLS\NginxCacheManager\Purger(new PLS\NginxCacheManager\SocketClient("/nonexistent"), $s), $s, new PLS\NginxCacheManager\Schedule());'
+            . '$a->mark(PLS\NginxCacheManager\Event::ThemeSwitched); $a->runAtEnd();'
+            . 'echo json_encode([$s->pending()?->reason, count($s->log()), array_keys(FakeWp::$cron)]);');
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $address = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+        $process = proc_open([PHP_BINARY, '-S', $address, $file], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        $reply = false;
+        for ($i = 0; $i < 50 && $reply === false; $i++) {
+            usleep(50000);
+            $reply = @file_get_contents('http://' . $address);
+        }
+        proc_terminate($process);
+        proc_close($process);
+        unlink($file);
+        self::assertSame('["theme_switched",0,["pls_ncm_retry"]]', $reply);
     }
 
     private function endPause(): void
