@@ -1,0 +1,33 @@
+{
+  "requests": [
+    { "name": "verifica", "line": "{\"v\":1,\"action\":\"check\"}", "expect": "check" },
+    { "name": "svuota", "line": "{\"v\":1,\"action\":\"purge\",\"domain\":\"example.com\"}", "expect": "purge" },
+    { "name": "versione nuova", "line": "{\"v\":2,\"action\":\"check\"}", "expect": "unsupported_version" },
+    { "name": "versione true", "line": "{\"v\":true,\"action\":\"check\"}", "expect": "invalid_request" },
+    { "name": "campo in più", "line": "{\"v\":1,\"action\":\"check\",\"user\":\"root\"}", "expect": "invalid_request" },
+    { "name": "chiave ripetuta", "line": "{\"v\":1,\"action\":\"check\",\"action\":\"purge\"}", "expect": "invalid_request" },
+    { "name": "senza dominio", "line": "{\"v\":1,\"action\":\"purge\"}", "expect": "invalid_request" },
+    { "name": "dominio non testo", "line": "{\"v\":1,\"action\":\"purge\",\"domain\":[\"example.com\"]}", "expect": "invalid_request" },
+    { "name": "azione sconosciuta", "line": "{\"v\":1,\"action\":\"delete\"}", "expect": "invalid_request" },
+    { "name": "non è JSON", "line": "svuota", "expect": "invalid_request" },
+    { "name": "elenco", "line": "[1]", "expect": "invalid_request" },
+    { "name": "riga vuota", "line": "", "expect": "invalid_request" }
+  ],
+  "replies": [
+    { "line": "{\"v\":1,\"status\":\"ok\",\"domains\":[\"example.com\"]}", "expect": "ok" },
+    { "line": "{\"v\":1,\"status\":\"purged\"}", "expect": "purged" },
+    { "line": "{\"v\":1,\"status\":\"purged\",\"future\":1}", "expect": "purged" },
+    { "line": "{\"v\":1,\"status\":\"retry_later\",\"retry_after\":8}", "expect": "retry_later" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"not_allowed\"}", "expect": "not_allowed" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"command_failed\"}", "expect": "command_failed" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"command_timeout\"}", "expect": "command_timeout" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"server_error\"}", "expect": "server_error" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"invalid_request\"}", "expect": "invalid_request" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"unsupported_version\"}", "expect": "unsupported_version" },
+    { "line": "{\"v\":1,\"status\":\"error\",\"code\":\"unknown\"}", "expect": "invalid_response" },
+    { "line": "{\"v\":1,\"status\":\"retry_later\"}", "expect": "invalid_response" },
+    { "line": "{\"v\":1,\"status\":\"ok\"}", "expect": "invalid_response" },
+    { "line": "{\"v\":2,\"status\":\"purged\"}", "expect": "invalid_response" },
+    { "line": "ok", "expect": "invalid_response" }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+    "name": "marcopresti/pls-nginx-cache-manager",
+    "description": "Strumenti di sviluppo del plugin: non entrano nello zip.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.4"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.0",
+        "php-stubs/wordpress-stubs": ">=6.8",
+        "phpstan/phpstan": "^2.0",
+        "phpunit/phpunit": "^12.0"
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse",
+        "format": "php-cs-fixer fix --dry-run --diff"
+    }
+}

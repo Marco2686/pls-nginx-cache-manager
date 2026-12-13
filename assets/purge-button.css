@@ -1,0 +1,45 @@
+#wpadminbar #wp-admin-bar-pls-ncm-purge {
+    position: relative;
+}
+
+#wpadminbar #wp-admin-bar-pls-ncm-purge > a[aria-disabled="true"] {
+    cursor: progress;
+    opacity: 0.6;
+}
+
+#wpadminbar .pls-ncm-status {
+    background: #1d2327;
+    border-left: 4px solid #00a32a;
+    box-sizing: border-box;
+    color: #f0f0f1;
+    left: 0;
+    line-height: 1.5;
+    padding: 8px 12px;
+    position: absolute;
+    top: 100%;
+    white-space: normal;
+    width: 280px;
+}
+
+#wpadminbar .pls-ncm-status:empty {
+    display: none;
+}
+
+#wpadminbar .pls-ncm-status.is-error {
+    border-left-color: #d63638;
+}
+
+/* Sotto i 782px WordPress nasconde le voci aggiunte alla barra. */
+@media screen and (max-width: 782px) {
+    #wpadminbar #wp-admin-bar-pls-ncm-purge {
+        display: block;
+    }
+
+    #wpadminbar .pls-ncm-status {
+        left: 8px;
+        position: fixed;
+        right: 8px;
+        top: 46px;
+        width: auto;
+    }
+}

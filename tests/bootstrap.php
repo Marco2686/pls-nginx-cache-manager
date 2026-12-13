@@ -1,0 +1,75 @@
+<?php
+
+// WordPress finto quanto basta: opzioni in memoria, utente e permessi, risposte come eccezioni.
+
+declare(strict_types=1);
+
+const ABSPATH = __DIR__;
+
+/** Dove WordPress si fermerebbe con exit. */
+final class Stopped extends Exception
+{
+    /** @param array<string, mixed> $data */
+    public function __construct(public readonly string $kind, public readonly array $data = [], int $code = 200)
+    {
+        parent::__construct($kind, $code);
+    }
+}
+
+final class FakeWp
+{
+    /** @var array<string, mixed> */
+    public static array $options = [];
+    /** @var list<string> */
+    public static array $capabilities = [];
+    public static bool $nonceValid = true;
+    /** @var array<string, list<callable>> */
+    public static array $hooks = [];
+
+    public static function reset(): void
+    {
+        self::$options = [];
+        self::$capabilities = [];
+        self::$nonceValid = true;
+        self::$hooks = [];
+        $_POST = $_GET = [];
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+    }
+}
+
+function get_option(string $name, mixed $default = false): mixed { return FakeWp::$options[$name] ?? $default; }
+function update_option(string $name, mixed $value, ?bool $autoload = null): bool { FakeWp::$options[$name] = $value; return true; }
+function delete_option(string $name): bool { unset(FakeWp::$options[$name]); return true; }
+function add_action(string $hook, callable $callback, int $priority = 10, int $args = 1): bool { FakeWp::$hooks[$hook][] = $callback; return true; }
+function current_user_can(string $capability): bool { return in_array($capability, FakeWp::$capabilities, true); }
+function check_ajax_referer(string $action, string $key, bool $stop): int|false { return FakeWp::$nonceValid ? 1 : false; }
+function check_admin_referer(string $action): int { return FakeWp::$nonceValid ? 1 : throw new Stopped('nonce', code: 403); }
+function wp_send_json_success(mixed $data): never { throw new Stopped('success', $data); }
+function wp_send_json_error(mixed $data, int $code = 200): never { throw new Stopped('error', $data, $code); }
+/** @param array<string, mixed> $args */
+function wp_die(string $message, string $title = '', array $args = []): never { throw new Stopped('die', code: $args['response'] ?? 500); }
+function wp_safe_redirect(string $url): never { throw new Stopped('redirect', ['url' => $url]); }
+/** @param array<string, string> $args */
+function add_query_arg(array $args, string $url): string { return $url . '?' . http_build_query($args); }
+function admin_url(string $path): string { return 'https://example.com/wp-admin/' . $path; }
+function wp_unslash(string $value): string { return stripslashes($value); }
+function sanitize_text_field(string $value): string { return trim(strip_tags($value)); }
+function __(string $text, string $domain = ''): string { return $text; }
+function _n(string $one, string $many, int $n, string $domain = ''): string { return $n === 1 ? $one : $many; }
+function esc_html(string $text): string { return htmlspecialchars($text, ENT_QUOTES); }
+function esc_attr(string $text): string { return htmlspecialchars($text, ENT_QUOTES); }
+function esc_url(string $url): string { return htmlspecialchars($url, ENT_QUOTES); }
+function esc_html__(string $text, string $domain = ''): string { return esc_html($text); }
+function esc_html_e(string $text, string $domain = ''): void { echo esc_html($text); }
+function selected(mixed $a, mixed $b): void { echo $a === $b ? ' selected' : ''; }
+function wp_nonce_field(string $action): void { echo '<input name="_wpnonce">'; }
+function submit_button(string $text): void { echo '<button>' . esc_html($text) . '</button>'; }
+function wp_date(string $format, int $time): string { return gmdate($format, $time); }
+
+spl_autoload_register(static function (string $class): void {
+    $file = dirname(__DIR__) . '/src/' . str_replace(['PLS\\NginxCacheManager\\', '\\'], ['', '/'], $class) . '.php';
+    if (is_file($file)) {
+        require $file;
+    }
+});
+require __DIR__ . '/FakeService.php';
