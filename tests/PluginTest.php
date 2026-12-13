@@ -5,6 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 use PLS\NginxCacheManager\Admin\PurgeButton;
 use PLS\NginxCacheManager\Admin\SettingsPage;
+use PLS\NginxCacheManager\AutoPurger;
+use PLS\NginxCacheManager\Event;
 use PLS\NginxCacheManager\Plugin;
 use PLS\NginxCacheManager\Purger;
 use PLS\NginxCacheManager\SocketClient;
@@ -96,7 +98,7 @@ final class PluginTest extends TestCase
 
     public function testSettingsAcceptOnlyAnEnabledDomain(): void
     {
-        $page = new SettingsPage($this->client(self::TWO, self::TWO), new Store());
+        $page = $this->page($this->client(self::TWO, self::TWO));
         self::assertSame(403, $this->stopped($page->save(...))->getCode(), 'editor');
 
         FakeWp::$capabilities = ['manage_options'];
@@ -109,9 +111,42 @@ final class PluginTest extends TestCase
         self::assertSame('shop.example.com', (new Store())->domain());
     }
 
+    public function testEventsAreChosenOneByOneAndKeepTheDomain(): void
+    {
+        FakeWp::$capabilities = ['manage_options'];
+        $store = new Store();
+        $store->saveDomain('example.com');
+        self::assertSame(true, $store->isEnabled(Event::MenuChanged), 'acceso in partenza');
+        self::assertSame(false, $store->isEnabled(Event::Nightly), 'notte spenta in partenza');
+
+        // Il servizio è spento: le scelte si salvano lo stesso.
+        $page = $this->page(new SocketClient('/nonexistent'));
+        $_POST = ['automatic' => '1', 'events' => ['content_updated', 'nightly', 'inventato', ['x']]];
+        self::assertStringContainsString('saved=1', $this->stopped($page->save(...))->data['url']);
+        self::assertSame(true, $store->isEnabled(Event::ContentUpdated));
+        self::assertSame(false, $store->isEnabled(Event::MenuChanged));
+        self::assertSame('example.com', $store->domain());
+        self::assertArrayHasKey(AutoPurger::NIGHT_HOOK, FakeWp::$cron);
+
+        $_POST = ['events' => ['content_updated', 'nightly']];
+        $this->stopped($page->save(...));
+        self::assertSame(false, $store->isEnabled(Event::ContentUpdated), 'interruttore generale');
+        self::assertSame(true, $store->isSelected(Event::ContentUpdated), 'la scelta resta');
+        self::assertArrayNotHasKey(AutoPurger::NIGHT_HOOK, FakeWp::$cron);
+    }
+
+    public function testEveryEventIsInThePage(): void
+    {
+        FakeWp::$capabilities = ['manage_options'];
+        $html = $this->render($this->page($this->client(self::ONE)));
+        foreach (Event::cases() as $event) {
+            self::assertStringContainsString('value="' . $event->value . '"', $html);
+        }
+    }
+
     public function testSettingsPageStates(): void
     {
-        $page = new SettingsPage($this->client(self::ONE, self::TWO, self::ONE), new Store());
+        $page = $this->page($this->client(self::ONE, self::TWO, self::ONE));
         self::assertSame('', $this->render($page), 'editor');
 
         FakeWp::$capabilities = ['manage_options'];
@@ -131,6 +166,13 @@ final class PluginTest extends TestCase
         $this->service?->stop();
         $this->service = null;
         self::assertStringContainsString('non risponde', $this->render($page));
+    }
+
+    private function page(SocketClient $client): SettingsPage
+    {
+        $store = new Store();
+
+        return new SettingsPage($client, $store, new AutoPurger(new Purger($client, $store), $store));
     }
 
     private function render(SettingsPage $page): string

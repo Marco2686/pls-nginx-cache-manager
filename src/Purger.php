@@ -17,7 +17,11 @@ final class Purger
 
     public function purgeNow(string $reason): Result
     {
-        $result = $this->purge();
+        $startedAt = microtime(true);
+        $result    = $this->purge();
+        if ($result->status === Status::Purged) {
+            $this->store->savePurgedAt($startedAt);
+        }
         $this->store->addToLog($reason, $result->status);
 
         return $result;

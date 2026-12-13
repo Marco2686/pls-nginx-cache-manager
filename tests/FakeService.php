@@ -24,8 +24,10 @@ final class FakeService
     {
         $this->path = '/tmp/pls-' . bin2hex(random_bytes(6));
         $this->received = $this->path . '.log';
+        // In un file: su Linux un argomento non può superare 128 KB.
+        file_put_contents($this->path . '.json', json_encode($replies));
         $process = proc_open(
-            [PHP_BINARY, __FILE__, $this->path, $this->received, (string) json_encode($replies)],
+            [PHP_BINARY, __FILE__, $this->path, $this->received, $this->path . '.json'],
             [],
             $pipes
         );
@@ -50,6 +52,7 @@ final class FakeService
         proc_close($this->process);
         @unlink($this->path);
         @unlink($this->received);
+        @unlink($this->path . '.json');
     }
 
     /** @param list<string> $replies */
@@ -87,5 +90,5 @@ final class FakeService
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['argv'][0]) === __FILE__) {
-    FakeService::serve($_SERVER['argv'][1], $_SERVER['argv'][2], json_decode($_SERVER['argv'][3], true));
+    FakeService::serve($_SERVER['argv'][1], $_SERVER['argv'][2], json_decode((string) file_get_contents($_SERVER['argv'][3]), true));
 }

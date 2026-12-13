@@ -25,6 +25,10 @@ final class FakeWp
     public static bool $nonceValid = true;
     /** @var array<string, list<callable>> */
     public static array $hooks = [];
+    /** @var array<string, int> */
+    public static array $cron = [];
+    public static bool $filter = true;
+    public static ?Closure $onOption = null;
 
     public static function reset(): void
     {
@@ -32,15 +36,40 @@ final class FakeWp
         self::$capabilities = [];
         self::$nonceValid = true;
         self::$hooks = [];
+        self::$cron = [];
+        self::$filter = true;
+        self::$onOption = null;
         $_POST = $_GET = [];
         $_SERVER['REQUEST_METHOD'] = 'POST';
     }
 }
 
 function get_option(string $name, mixed $default = false): mixed { return FakeWp::$options[$name] ?? $default; }
-function update_option(string $name, mixed $value, ?bool $autoload = null): bool { FakeWp::$options[$name] = $value; return true; }
+function update_option(string $name, mixed $value, ?bool $autoload = null): bool { FakeWp::$options[$name] = $value; (FakeWp::$onOption ?? static fn () => null)($name); return true; }
 function delete_option(string $name): bool { unset(FakeWp::$options[$name]); return true; }
 function add_action(string $hook, callable $callback, int $priority = 10, int $args = 1): bool { FakeWp::$hooks[$hook][] = $callback; return true; }
+function do_action(string $hook, mixed ...$args): void { foreach (FakeWp::$hooks[$hook] ?? [] as $callback) { $callback(...$args); } }
+function apply_filters(string $hook, mixed $value, mixed ...$args): mixed { return FakeWp::$filter; }
+function wp_cache_delete(string $key, string $group = ''): bool { return true; }
+function wp_cache_get(string $key, string $group = ''): mixed { return false; }
+function wp_next_scheduled(string $hook): int|false { return FakeWp::$cron[$hook] ?? false; }
+function wp_schedule_single_event(int $time, string $hook): bool { FakeWp::$cron[$hook] = $time; return true; }
+function wp_clear_scheduled_hook(string $hook): int { unset(FakeWp::$cron[$hook]); return 0; }
+function wp_timezone(): DateTimeZone { return new DateTimeZone('Europe/Rome'); }
+function wp_doing_ajax(): bool { return false; }
+function wp_doing_cron(): bool { return false; }
+final class WP_Post { public function __construct(public string $post_type = 'post', public string $post_status = 'publish') {} }
+function is_post_status_viewable(mixed $status): bool { return $status === 'publish'; }
+function is_post_type_viewable(string $type): bool { return in_array($type, ['post', 'page'], true); }
+function get_taxonomy(string $name): object|false
+{
+    return match ($name) {
+        'category' => (object) ['public' => true, 'publicly_queryable' => true],
+        'senza_archivio' => (object) ['public' => true, 'publicly_queryable' => false],
+        'interna' => (object) ['public' => false, 'publicly_queryable' => false],
+        default => false,
+    };
+}
 function current_user_can(string $capability): bool { return in_array($capability, FakeWp::$capabilities, true); }
 function check_ajax_referer(string $action, string $key, bool $stop): int|false { return FakeWp::$nonceValid ? 1 : false; }
 function check_admin_referer(string $action): int { return FakeWp::$nonceValid ? 1 : throw new Stopped('nonce', code: 403); }
@@ -62,6 +91,7 @@ function esc_url(string $url): string { return htmlspecialchars($url, ENT_QUOTES
 function esc_html__(string $text, string $domain = ''): string { return esc_html($text); }
 function esc_html_e(string $text, string $domain = ''): void { echo esc_html($text); }
 function selected(mixed $a, mixed $b): void { echo $a === $b ? ' selected' : ''; }
+function checked(mixed $a): void { echo $a === true ? ' checked' : ''; }
 function wp_nonce_field(string $action): void { echo '<input name="_wpnonce">'; }
 function submit_button(string $text): void { echo '<button>' . esc_html($text) . '</button>'; }
 function wp_date(string $format, int $time): string { return gmdate($format, $time); }

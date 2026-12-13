@@ -4,7 +4,8 @@ Svuota la cache nginx di Plesk da WordPress, con un pulsante nella barra in alto
 `pls-nginx-cache-manager-server` installato sullo stesso server: il plugin da solo non può svuotare niente.
 
 - **Pulsante «Svuota cache»**: amministratori ed editor (chi ha `edit_others_posts`).
-- **Impostazioni → Cache nginx**: solo amministratori. Stato del collegamento, dominio, ultimi 20 svuotamenti.
+- **Svuotamento automatico** quando il sito cambia. L'amministratore sceglie quali eventi contano.
+- **Impostazioni → Cache nginx**: solo amministratori. Collegamento, pulsante, scelta degli eventi, ultimi 20 svuotamenti.
 - Se il servizio non c'è o non risponde, il sito funziona come sempre.
 
 Servono PHP 8.4 e WordPress 7.2.
@@ -22,6 +23,38 @@ Un socket in un percorso diverso si indica solo in `wp-config.php`:
 define('PLS_NCM_SOCKET', '/percorso/del/socket.sock');
 ```
 
+## Svuotamento automatico
+
+Acceso in partenza, con tutti gli eventi tranne la notte. Ogni casella si accende e si spegne da sola:
+
+| Evento | Segnale di WordPress |
+|---|---|
+| Contenuto pubblicato, modificato, tolto dal sito | `transition_post_status`, `before_delete_post` |
+| Categorie, tag e altre tassonomie visibili | `created_term`, `edited_term`, `delete_term` |
+| Menu | `wp_update_nav_menu`, `wp_delete_nav_menu` |
+| Widget | opzioni `widget_*` e `sidebars_widgets` |
+| Impostazioni del tema | `customize_save_after`, opzioni `theme_mods_*` |
+| Modelli di YOOtheme | opzione `yootheme` |
+| Cambio di tema | `switch_theme` |
+| Aggiornamenti di WordPress, plugin, temi | `upgrader_process_complete` |
+| Ogni notte alle 00:05 | cron: serve ai contenuti che cambiano con la data |
+
+- Bozze, revisioni e contenuti interni non contano.
+- Cento modifiche nella stessa richiesta danno uno svuotamento solo, dopo aver risposto a chi salva.
+- Se è troppo presto si aspetta in sottofondo e si riprova; se il servizio non risponde ci pensa il cron, fino a 5 volte.
+  Poi,
+  o dopo 30 minuti, amministratori ed editor vedono un avviso finché uno svuotamento riesce.
+
+Da un altro plugin o dal tema:
+
+```php
+do_action('pls_ncm_request_purge', 'listino aggiornato');
+
+// Non svuotare per un tipo di contenuto.
+add_filter('pls_ncm_should_purge', static fn (bool $purge, string $event, mixed $subject): bool =>
+    $purge && !($subject instanceof WP_Post && $subject->post_type === 'bozzetto'), 10, 3);
+```
+
 ## Com'è fatto
 
 | File | Cosa fa |
@@ -29,9 +62,12 @@ define('PLS_NCM_SOCKET', '/percorso/del/socket.sock');
 | `src/Plugin.php` | Compone le classi e registra tutti gli hook |
 | `src/SocketClient.php` | Una riga di richiesta, una di risposta, sempre entro un tempo massimo |
 | `src/Purger.php` | Sceglie il dominio, chiede lo svuotamento, registra l'esito |
-| `src/Store.php` | Le due opzioni nel database: `pls_ncm_settings`, `pls_ncm_log` |
+| `src/Event.php` | Gli eventi fra cui scegliere, con i loro hook |
+| `src/ChangeWatcher.php` | Traduce gli hook di WordPress in eventi |
+| `src/AutoPurger.php` | Un segno durante la richiesta, uno svuotamento alla fine, nuovi tentativi con il cron |
+| `src/Store.php`, `src/Pending.php` | Le opzioni nel database: `pls_ncm_settings`, `pls_ncm_log`, `pls_ncm_pending`, `pls_ncm_purged_at` |
 | `src/Status.php`, `src/Result.php`, `src/Messages.php` | Esiti e testi |
-| `src/Admin/` | Pulsante con la sua azione AJAX, pagina delle impostazioni |
+| `src/Admin/` | Pulsante con la sua azione AJAX, pagina delle impostazioni, avviso |
 
 I messaggi fra plugin e servizio sono descritti in `docs/protocol.md` nella repo del servizio. Gli esempi in
 `tests/protocol-examples.json` devono restare uguali nelle due repo.
